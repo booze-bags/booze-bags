@@ -453,7 +453,7 @@ const DELIVERY_TYPES = ['משלוח', 'איסוף מתל אביב', 'איסוף 
 const DELIVERY_TYPE_COLOR = { 'משלוח':'var(--primary)', 'איסוף מתל אביב':'var(--cyan)', 'איסוף משדרות':'#d97706' };
 const DELIVERY_STATUSES = ['ממתין', 'בדרך', 'הגיע', 'ביטל'];
 const DELIVERY_STATUS_CLASS = { 'ממתין':'del-waiting', 'בדרך':'del-way', 'הגיע':'del-arrived', 'ביטל':'del-cancelled' };
-const BAG_EMPTY = {bagNum:1, phraseA:'', imageNumA:'', namesB:'', cocktailB:'', quantity:100, needsDate:false};
+const BAG_EMPTY = {bagNum:1, phraseA:'', imageNumA:'', namesB:'', cocktailB:'', quantity:100, needsDate:false, backImage:''};
 const TEAM = ['בוזבאגס', 'מלאכי', 'יותם'];
 const TEAM_CLOSER = ['מלאכי', 'יותם', 'טל', 'מאיה', 'ענבר'];
 const DOW_HE = ['א','ב','ג','ד','ה','ו','ש'];
@@ -1701,13 +1701,19 @@ function BagsView({orders, onUpdateBag, onAddBag}) {
       // תמונות שקיות
       const rowsWithImg = rows.map(b => {
         let imgName = '';
+        let backImgNamePerBag = '';
+        const safe = (b.customerName||'').replace(/[^א-תa-zA-Z0-9\-]/g,'_');
         if (b.imageUrl && b.imageUrl.startsWith('data:')) {
           const ext = b.imageUrl.includes('image/png') ? 'png' : 'jpg';
-          const safe = (b.customerName||'').replace(/[^א-תa-zA-Z0-9\-]/g,'_');
           imgName = `${safe}_שקית${b.bagNum||''}.${ext}`;
           imgFolder.file(imgName, b.imageUrl.split(',')[1], {base64:true});
         }
-        return {...b, _imgName: imgName};
+        if (b.backImage && b.backImage.startsWith('data:')) {
+          const ext = b.backImage.includes('image/png') ? 'png' : 'jpg';
+          backImgNamePerBag = `גב_${safe}_שקית${b.bagNum||''}.${ext}`;
+          imgFolder.file(backImgNamePerBag, b.backImage.split(',')[1], {base64:true});
+        }
+        return {...b, _imgName: imgName, _backImgName: backImgNamePerBag};
       });
 
       // ── Excel ──
@@ -1734,13 +1740,16 @@ function BagsView({orders, onUpdateBag, onAddBag}) {
         orderMap[b.orderId].bags.push(b);
       });
 
-      const bagCard = (b) => {
+      const bagCard = (b, orderBackImgName) => {
         const src = b._imgName ? `תמונות/${b._imgName}` : '';
+        const backSrc = b._backImgName ? `תמונות/${b._backImgName}` : (orderBackImgName ? `תמונות/${orderBackImgName}` : '');
+        const hasCustomBack = !!b._backImgName;
         return `
         <div class="bag-card">
-          <div class="bag-head"><span class="seq-badge">${b._seq}</span> שקית #${b.bagNum||''}  ·  ${Number(b.quantity)||0} יחידות${b.needsDate?' · 📅 צריך תאריך':''}</div>
+          <div class="bag-head"><span class="seq-badge">${b._seq}</span> שקית #${b.bagNum||''}  ·  ${Number(b.quantity)||0} יחידות${b.needsDate?' · 📅 צריך תאריך':''}${hasCustomBack?' · 🖼️ גב נפרד':''}</div>
           <div class="bag-body">
-            ${src ? `<div class="bag-img-wrap"><img src="${src}" class="bag-img" onclick="openLb(this.src)" title="לחץ להגדלה"/><div class="img-lbl">לחץ להגדלה 🔍</div></div>` : '<div class="bag-img-wrap no-img">אין תמונה</div>'}
+            ${src ? `<div class="bag-img-wrap"><img src="${src}" class="bag-img" onclick="openLb(this.src)" title="לחץ להגדלה"/><div class="img-lbl">תמונת לקוח 🔍</div></div>` : '<div class="bag-img-wrap no-img">אין תמונה</div>'}
+            ${backSrc ? `<div class="bag-img-wrap"><img src="${backSrc}" class="bag-img" onclick="openLb(this.src)" title="לחץ להגדלה"/><div class="img-lbl">${hasCustomBack?'תמונת גב נפרדת':'תמונת גב'} 🔍</div></div>` : ''}
             <div class="bag-details">
               ${b.phraseA   ? `<div class="det"><span class="det-lbl">📝 צד א — מלל</span><span class="det-val">${b.phraseA}</span></div>` : ''}
               ${b.imageNumA ? `<div class="det"><span class="det-lbl">🔢 מספר תמונה</span><span class="det-val">${b.imageNumA}</span></div>` : ''}
@@ -1753,11 +1762,12 @@ function BagsView({orders, onUpdateBag, onAddBag}) {
 
       const orderBlock = (grp) => {
         const backSrc = grp.backImgName ? `תמונות/${grp.backImgName}` : '';
+        const allHaveCustomBack = grp.bags.every(b=>b._backImgName);
         return `
         <div class="order-block">
           <div class="order-hdr">👤 ${grp.customerName} &nbsp;|&nbsp; 📅 ${fmtD(grp.eventDate)} &nbsp;|&nbsp; 🛍️ ${grp.bags.reduce((s,b)=>s+(Number(b.quantity)||0),0)} יחידות</div>
-          ${backSrc ? `<div class="back-section"><div class="back-lbl">🖼️ תמונת גב — אחידה לכל השקיות</div><img src="${backSrc}" class="back-img" onclick="openLb(this.src)" title="לחץ להגדלה"/></div>` : ''}
-          ${grp.bags.map(bagCard).join('')}
+          ${backSrc && !allHaveCustomBack ? `<div class="back-section"><div class="back-lbl">🖼️ תמונת גב — אחידה לשקיות ללא גב נפרד</div><img src="${backSrc}" class="back-img" onclick="openLb(this.src)" title="לחץ להגדלה"/></div>` : ''}
+          ${grp.bags.map(b=>bagCard(b, allHaveCustomBack ? '' : grp.backImgName)).join('')}
         </div>`;
       };
 
@@ -3095,6 +3105,21 @@ function OrderForm({order, onSave, onClose}) {
     }
   };
 
+  const handleBagBackImageUpload = async (idx, e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = '';
+    setBagUpload(p=>({...p,[`back_${idx}`]:{uploading:true,pct:30}}));
+    try {
+      const dataUrl = await compressImage(file);
+      const b = [...f.bags]; b[idx] = {...b[idx], backImage:dataUrl}; set('bags',b);
+      setBagUpload(p=>({...p,[`back_${idx}`]:{uploading:false,pct:0}}));
+    } catch(err) {
+      console.error(err); alert(`שגיאה בעיבוד התמונה: ${err.message}`);
+      setBagUpload(p=>({...p,[`back_${idx}`]:{uploading:false,pct:0}}));
+    }
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!f.customerName.trim()) { alert('נא להזין שם לקוח'); return; }
@@ -3290,6 +3315,31 @@ function OrderForm({order, onSave, onClose}) {
                         ) : (
                           <button type="button" className="btn btn-outline btn-sm" style={{fontSize:11,color:'var(--gray-500)',borderStyle:'dashed'}} onClick={()=>document.getElementById(`bag-img-${idx}`)?.click()}>
                             🖼️ הוסף תמונת לקוח
+                          </button>
+                        )}
+                      </div>
+                      {/* ── תמונת גב נפרדת לשקית זו ── */}
+                      <div style={{marginTop:8,paddingTop:8,borderTop:'1px dashed var(--gray-200)'}}>
+                        <input type="file" accept="image/*" id={`bag-back-${idx}`} style={{display:'none'}} onChange={e=>handleBagBackImageUpload(idx,e)}/>
+                        <label className="flbl" style={{fontSize:11,marginBottom:6,display:'block'}}>🖼️ תמונת גב נפרדת <span style={{fontWeight:400,color:'var(--gray-400)'}}>(אופציונלי — יחליף את הכללית)</span></label>
+                        {bag.backImage ? (
+                          <div style={{display:'flex',alignItems:'center',gap:10}}>
+                            <img src={bag.backImage} alt="" style={{width:64,height:64,objectFit:'cover',borderRadius:8,border:'2px solid var(--primary)',cursor:'pointer'}} onClick={()=>openImage(bag.backImage)} title="לחץ לצפייה מלאה"/>
+                            <div style={{display:'flex',flexDirection:'column',gap:5}}>
+                              <button type="button" className="btn btn-outline btn-sm" style={{fontSize:11}} onClick={()=>document.getElementById(`bag-back-${idx}`)?.click()}>🔄 החלף</button>
+                              <button type="button" className="btn btn-sm" style={{fontSize:11,background:'var(--red)',color:'#fff',border:'none'}} onClick={()=>{const b=[...f.bags];b[idx]={...b[idx],backImage:''};set('bags',b);}}>🗑️ הסר</button>
+                            </div>
+                          </div>
+                        ) : bagUpload[`back_${idx}`]?.uploading ? (
+                          <div style={{fontSize:12,color:'var(--gray-500)'}}>
+                            ⏫ מעלה… {bagUpload[`back_${idx}`].pct}%
+                            <div style={{height:3,background:'var(--gray-200)',borderRadius:3,marginTop:4,overflow:'hidden'}}>
+                              <div style={{height:'100%',width:`${bagUpload[`back_${idx}`].pct}%`,background:'var(--primary)',transition:'width .3s'}}/>
+                            </div>
+                          </div>
+                        ) : (
+                          <button type="button" className="btn btn-outline btn-sm" style={{fontSize:11,color:'var(--gray-500)',borderStyle:'dashed'}} onClick={()=>document.getElementById(`bag-back-${idx}`)?.click()}>
+                            🔄 הוסף תמונת גב שונה לשקית זו
                           </button>
                         )}
                       </div>
