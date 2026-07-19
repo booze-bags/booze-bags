@@ -3133,7 +3133,15 @@ function OrderForm({order, onSave, onClose}) {
                   <option value="איסוף משדרות">📦 איסוף משדרות</option>
                 </select>
               </div>
-              <div className="fgroup"><label className="flbl">כמות שקיות</label><select className="fsel" value={f.bagCount} onChange={e=>set('bagCount',e.target.value)}>{BAG_COUNTS.map(n=><option key={n} value={n}>{n} שקיות</option>)}</select></div>
+              <div className="fgroup"><label className="flbl">כמות שקיות</label>
+                <div style={{display:'flex',gap:6,alignItems:'center'}}>
+                  <select className="fsel" style={{flex:1}} value={BAG_COUNTS.includes(Number(f.bagCount))?Number(f.bagCount):'custom'} onChange={e=>{if(e.target.value!=='custom')set('bagCount',e.target.value);else set('bagCount','');}}>
+                    {BAG_COUNTS.map(n=><option key={n} value={n}>{n} שקיות</option>)}
+                    <option value="custom">אחר...</option>
+                  </select>
+                  {!BAG_COUNTS.includes(Number(f.bagCount))&&<input type="number" className="finp" style={{width:90}} placeholder="כמות" value={f.bagCount||''} min="1" onChange={e=>set('bagCount',e.target.value)}/>}
+                </div>
+              </div>
               <div className="fgroup"><label className="flbl">סטטוס</label><select className="fsel" value={f.status} onChange={e=>set('status',e.target.value)}>
                 {STATUSES.map(s=><option key={s.id} value={s.id}>{s.icon}  {s.label}</option>)}
               </select></div>
