@@ -1898,17 +1898,17 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')closeLb();})
             </div>
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(220px,1fr))',gap:8}}>
               {exportableOrders.map(o=>(
-                <label key={o.id} onClick={e=>e.stopPropagation()}
+                <div key={o.id} onClick={e=>{e.stopPropagation();toggleExportOrder(o.id);}}
                   style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',borderRadius:'var(--r)',cursor:'pointer',
                     background:exportSel.has(o.id)?'var(--primary-light)':'var(--gray-50)',
-                    border:`1.5px solid ${exportSel.has(o.id)?'var(--primary)':'var(--gray-200)'}`,transition:'all .15s'}}>
-                  <input type="checkbox" checked={exportSel.has(o.id)} onChange={()=>toggleExportOrder(o.id)}
-                    style={{width:17,height:17,accentColor:'var(--primary)',flexShrink:0,cursor:'pointer'}}/>
+                    border:`1.5px solid ${exportSel.has(o.id)?'var(--primary)':'var(--gray-200)'}`,transition:'all .15s',userSelect:'none'}}>
+                  <input type="checkbox" readOnly checked={exportSel.has(o.id)}
+                    style={{width:17,height:17,accentColor:'var(--primary)',flexShrink:0,pointerEvents:'none'}}/>
                   <div style={{minWidth:0}}>
-                    <div style={{fontWeight:700,fontSize:13,color:'var(--gray-800)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{o.customerName}</div>
+                    <div style={{fontWeight:700,fontSize:13,color:exportSel.has(o.id)?'var(--primary)':'var(--gray-800)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{o.customerName}</div>
                     <div style={{fontSize:11,color:'var(--gray-500)',marginTop:1}}>{fmtDate(o.eventDate)} · {o.count} שקיות</div>
                   </div>
-                </label>
+                </div>
               ))}
             </div>
           </div>
