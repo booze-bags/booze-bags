@@ -3985,6 +3985,270 @@ function InbarView({orders, onQuickUpdate}) {
   );
 }
 
+// ── ManualExpenses (used inside FinancialControlView) ──
+function ManualExpenses({selMonth, meList, fmtMo, fmt, onAdd, onDelete}) {
+  const [label, setLabel] = useState('');
+  const [amount, setAmount] = useState('');
+  const [editId, setEditId] = useState(null);
+
+  const handleAdd = (e) => {
+    e.preventDefault();
+    if (!label.trim() || !amount) return;
+    onAdd(selMonth, {label: label.trim(), amount: Number(amount), createdAt: new Date().toISOString()});
+    setLabel(''); setAmount('');
+  };
+
+  const CATS = ['שיווק','ציוד','משרד','תחבורה','אחר'];
+
+  return (
+    <div className="card">
+      <h3 style={{fontSize:14,fontWeight:700,color:'var(--gray-600)',marginBottom:12}}>הוצאות ידניות — {fmtMo(selMonth)}</h3>
+
+      {/* Existing expenses list */}
+      {meList.length>0 && (
+        <div style={{marginBottom:14}}>
+          {meList.map(e=>(
+            <div key={e.id} style={{display:'flex',alignItems:'center',gap:8,padding:'7px 0',borderBottom:'1px solid var(--gray-100)'}}>
+              <span style={{flex:1,fontSize:13,color:'var(--gray-700)'}}>{e.label||'הוצאה'}</span>
+              <span style={{fontSize:13,fontWeight:700,color:'var(--red)',whiteSpace:'nowrap'}}>{fmt(Number(e.amount)||0)}</span>
+              {onDelete&&<button onClick={()=>{ if(window.confirm('למחוק הוצאה זו?')) onDelete(selMonth,e.id); }}
+                style={{background:'none',border:'none',cursor:'pointer',color:'var(--gray-400)',fontSize:15,padding:'0 2px',lineHeight:1}}>🗑️</button>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Add form */}
+      {onAdd&&(
+        <form onSubmit={handleAdd} style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'flex-end'}}>
+          <div style={{flex:'2 1 140px',display:'flex',flexDirection:'column',gap:4}}>
+            <label style={{fontSize:11,color:'var(--gray-500)',fontWeight:600}}>תיאור</label>
+            <input value={label} onChange={e=>setLabel(e.target.value)} placeholder="למשל: פרסום פייסבוק"
+              list="exp-cats"
+              style={{padding:'7px 10px',borderRadius:8,border:'1px solid var(--gray-200)',fontSize:13,background:'var(--surface)',color:'var(--fg)'}}/>
+            <datalist id="exp-cats">{CATS.map(c=><option key={c} value={c}/>)}</datalist>
+          </div>
+          <div style={{flex:'1 1 90px',display:'flex',flexDirection:'column',gap:4}}>
+            <label style={{fontSize:11,color:'var(--gray-500)',fontWeight:600}}>סכום (₪)</label>
+            <input type="number" min="0" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0"
+              style={{padding:'7px 10px',borderRadius:8,border:'1px solid var(--gray-200)',fontSize:13,background:'var(--surface)',color:'var(--fg)'}}/>
+          </div>
+          <button type="submit"
+            style={{flex:'0 0 auto',padding:'7px 16px',background:'var(--primary)',color:'#fff',border:'none',borderRadius:8,cursor:'pointer',fontWeight:700,fontSize:13,alignSelf:'flex-end'}}>
+            + הוסף
+          </button>
+        </form>
+      )}
+
+      {meList.length===0&&!onAdd&&(
+        <div style={{textAlign:'center',color:'var(--gray-400)',fontSize:13,padding:'12px 0'}}>אין הוצאות ידניות לחודש זה</div>
+      )}
+    </div>
+  );
+}
+
+// ── FinancialControlView ──
+function FinancialControlView({orders, monthlyExpenses, monthlySettings, fixedExpenses, onAddMonthlyExpense, onDeleteMonthlyExpense}) {
+  const MONTH_NAMES_FC = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+  const fmtFC = n => '₪' + Math.round(Number(n)).toLocaleString('he-IL');
+  const fmtMoFC = ym => { if(!ym)return''; const[y,m]=ym.split('-'); return `${MONTH_NAMES_FC[Number(m)-1]} ${y}`; };
+  const BAG_COST_FC = 3;
+  const INBAR_BASE_FC = 1000;
+  const getInbarBonus = n => n>=25?2500:n>=20?1500:n>=15?800:n>=10?300:0;
+
+  const months = useMemo(()=>{
+    const s=new Set();
+    orders.forEach(o=>{ if(o.eventDate)s.add(o.eventDate.slice(0,7)); });
+    return [...s].sort().reverse();
+  },[orders]);
+
+  const [selMonth, setSelMonth] = useState(()=>months[0]||new Date().toISOString().slice(0,7));
+  React.useEffect(()=>{ if(months.length&&!months.includes(selMonth))setSelMonth(months[0]); },[months]);
+
+  const monthOrders = useMemo(()=>orders.filter(o=>(o.eventDate||'').slice(0,7)===selMonth),[orders,selMonth]);
+
+  // Revenue
+  const totalRevenue = monthOrders.reduce((s,o)=>s+(Number(o.packagePrice)||0)+(Number(o.extras)||0),0);
+
+  // Production cost — reuse monthlySettings logic (same as MonthlyStats)
+  const ms = monthlySettings[selMonth]||{};
+  const costPerBag = ms.costPerBag!==undefined ? Number(ms.costPerBag) : BAG_COST_FC;
+  const monthMarketing = ms.marketing!==undefined ? Number(ms.marketing) : 0;
+  const breakdownList = Object.entries(ms.costBreakdown||{}).map(([id,e])=>({...e,id}));
+  const breakdownTotal = breakdownList.reduce((a,e)=>a+(Number(e.amount)||0),0);
+  const totalBags = monthOrders.reduce((s,o)=>s+(Number(o.bagCount)||0),0);
+  const prodCost = breakdownList.length>0 ? breakdownTotal : totalBags*costPerBag;
+  const effectiveCPB = totalBags>0 ? prodCost/totalBags : costPerBag;
+
+  // Inbar commission — orders whose commission month falls in selMonth
+  const inbarComm = useMemo(()=>{
+    const thisMonthInbar = orders.filter(o=>{
+      if(o.closedBy!=='ענבר'||!o.advancePaid)return false;
+      const mo=(o.commissionMonthOverride||o.advancePaidAt||o.createdAt||o.eventDate||'').slice(0,7);
+      return mo===selMonth;
+    });
+    const count=thisMonthInbar.length;
+    const rate=count>=10?0.10:0.08;
+    const rev=thisMonthInbar.reduce((s,o)=>s+(Number(o.packagePrice)||0)+(Number(o.extras)||0),0);
+    const bonus=getInbarBonus(count);
+    const base=count>0?INBAR_BASE_FC:0;
+    return {total:base+rev*rate+bonus, base, commission:rev*rate, bonus, count, rate};
+  },[orders,selMonth]);
+
+  // Fixed expenses (same as MonthlyStats)
+  const feArr=fixedExpenses||[];
+  const recurringFixed=feArr.filter(e=>e.isRecurring&&e.startMonth<=selMonth&&(!e.endMonth||e.endMonth>=selMonth)).reduce((s,e)=>s+(Number(e.amount)||0),0);
+  const onetimeFixed=feArr.filter(e=>!e.isRecurring&&e.month===selMonth).reduce((s,e)=>s+(Number(e.amount)||0),0);
+  const totalFixed=recurringFixed+onetimeFixed;
+  const fixedCount=feArr.filter(e=>(e.isRecurring&&e.startMonth<=selMonth&&(!e.endMonth||e.endMonth>=selMonth))||(!e.isRecurring&&e.month===selMonth)).length;
+
+  // Manual monthly expenses
+  const meList=Object.entries(monthlyExpenses[selMonth]||{}).map(([id,e])=>({...e,id}));
+  const meTotal=meList.reduce((a,e)=>a+(Number(e.amount)||0),0);
+
+  const totalExpenses=prodCost+monthMarketing+inbarComm.total+totalFixed+meTotal;
+  const operatingProfit=totalRevenue-totalExpenses;
+  const margin=totalRevenue>0?Math.round(operatingProfit/totalRevenue*100):0;
+
+  // Cash flow
+  const advWithDate=monthOrders.filter(o=>o.advancePaid&&o.advancePaidAt&&o.advancePaidAt.slice(0,7)===selMonth);
+  const advTotal=advWithDate.reduce((s,o)=>s+(Number(o.advanceAmount)||0),0);
+  const balPaid=monthOrders.filter(o=>o.balancePaid);
+  const balTotal=balPaid.reduce((s,o)=>s+Math.max(0,(Number(o.packagePrice)||0)+(Number(o.extras)||0)-(Number(o.advanceAmount)||0)),0);
+  const advNoDate=monthOrders.filter(o=>o.advancePaid&&!o.advancePaidAt);
+
+  const KPI_STYLE={display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',background:'var(--surface)',borderRadius:12,padding:'14px 10px',boxShadow:'var(--shadow)',textAlign:'center'};
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:20}}>
+
+      {/* Month selector */}
+      <div className="card" style={{paddingBottom:12}}>
+        <h2 className="section-title" style={{marginBottom:12}}>שליטה פיננסית</h2>
+        {months.length===0
+          ? <div className="empty"><div className="empty-icon">📊</div><p className="empty-txt">אין הזמנות עדיין</p></div>
+          : <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+              {months.map(m=>(
+                <button key={m} onClick={()=>setSelMonth(m)}
+                  style={{padding:'6px 14px',borderRadius:20,border:'1px solid var(--gray-200)',fontSize:13,cursor:'pointer',fontWeight:600,
+                    background:selMonth===m?'var(--primary)':'#fff',
+                    color:selMonth===m?'#fff':'var(--gray-600)',
+                    boxShadow:selMonth===m?'var(--shadow-md)':'var(--shadow)'}}>
+                  {fmtMoFC(m)}
+                </button>
+              ))}
+            </div>}
+      </div>
+
+      {months.length>0&&(<>
+
+      {/* KPI */}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:12}}>
+        {[
+          {label:'הכנסות',val:fmtFC(totalRevenue),color:'var(--primary)'},
+          {label:'הוצאות',val:fmtFC(totalExpenses),color:'var(--red)'},
+          {label:'רווח תפעולי',val:fmtFC(operatingProfit),color:operatingProfit>=0?'var(--green)':'var(--red)'},
+          {label:'מרווח',val:`${margin}%`,color:margin>=20?'var(--green)':margin>=0?'var(--gray-600)':'var(--red)'},
+        ].map(k=>(
+          <div key={k.label} style={KPI_STYLE}>
+            <div style={{fontSize:22,fontWeight:800,color:k.color,marginBottom:4}}>{k.val}</div>
+            <div style={{fontSize:12,color:'var(--gray-500)',fontWeight:600}}>{k.label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Expense breakdown */}
+      <div className="card">
+        <h3 style={{fontSize:14,fontWeight:700,color:'var(--gray-600)',marginBottom:12}}>פירוט הוצאות — {fmtMoFC(selMonth)}</h3>
+        <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
+          <tbody>
+            {[
+              {label:`עלות ייצור (${totalBags} שק׳ × ₪${effectiveCPB.toFixed(2)})`, val:prodCost},
+              ...(monthMarketing>0?[{label:'שיווק (מהגדרות חודשיות)', val:monthMarketing}]:[]),
+              ...(inbarComm.count>0?[{label:`שכר ענבר — ${inbarComm.count} סגירות (בסיס ₪${INBAR_BASE_FC} + עמלה ${Math.round(inbarComm.rate*100)}% + בונוס ${fmtFC(inbarComm.bonus)})`, val:inbarComm.total}]:[]),
+              ...(totalFixed>0?[{label:`הוצאות קבועות (${fixedCount} סעיפים)`, val:totalFixed}]:[]),
+              ...(meTotal>0?[{label:`הוצאות ידניות (${meList.length} סעיפים)`, val:meTotal}]:[]),
+              ...(totalExpenses>0?[{label:'סה״כ הוצאות', val:totalExpenses, bold:true}]:[]),
+            ].map((row,i)=>(
+              <tr key={i} style={{borderTop:row.bold?'2px solid var(--gray-200)':i>0?'1px solid var(--gray-100)':'none'}}>
+                <td style={{padding:'7px 4px',color:'var(--gray-600)',fontWeight:row.bold?700:400}}>{row.label}</td>
+                <td style={{padding:'7px 4px',textAlign:'left',fontWeight:row.bold?700:600,color:row.bold?'var(--red)':'var(--gray-700)'}}>{fmtFC(row.val)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Manual expenses management */}
+      <ManualExpenses selMonth={selMonth} meList={meList} fmtMo={fmtMoFC} fmt={fmtFC}
+        onAdd={onAddMonthlyExpense} onDelete={onDeleteMonthlyExpense}/>
+
+      <div style={{fontSize:11,color:'var(--gray-400)',marginTop:-12,paddingBottom:4}}>
+        ⚠️ הנתונים משוערים. הרווחיות אינה כוללת התאמות מע״מ. השתמש בנתונים אלה לניטור בלבד.
+      </div>
+
+      {/* Orders profitability */}
+      {monthOrders.length>0&&(
+        <div className="card">
+          <h3 style={{fontSize:14,fontWeight:700,color:'var(--gray-600)',marginBottom:12}}>רווחיות לפי הזמנות — {fmtMoFC(selMonth)}</h3>
+          <div style={{overflowX:'auto'}}>
+            <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,minWidth:480}}>
+              <thead>
+                <tr style={{borderBottom:'2px solid var(--gray-200)'}}>
+                  {['לקוח','תאריך','שק׳','הכנסה','עלות','רווח גולמי','מרווח'].map(h=>(
+                    <th key={h} style={{padding:'6px 4px',textAlign:'right',color:'var(--gray-500)',fontWeight:600,whiteSpace:'nowrap'}}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {[...monthOrders].sort((a,b)=>(a.eventDate||'').localeCompare(b.eventDate||'')).map(o=>{
+                  const rev=(Number(o.packagePrice)||0)+(Number(o.extras)||0);
+                  const cost=(Number(o.bagCount)||0)*effectiveCPB;
+                  const gp=rev-cost;
+                  const gm=rev>0?Math.round(gp/rev*100):0;
+                  return(
+                    <tr key={o.id} style={{borderTop:'1px solid var(--gray-100)'}}>
+                      <td style={{padding:'6px 4px',fontWeight:600,maxWidth:120,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{o.customerName||'—'}</td>
+                      <td style={{padding:'6px 4px',color:'var(--gray-500)',whiteSpace:'nowrap'}}>{(o.eventDate||'').slice(5).replace('-','/')}</td>
+                      <td style={{padding:'6px 4px',textAlign:'center'}}>{o.bagCount||0}</td>
+                      <td style={{padding:'6px 4px',fontWeight:600,whiteSpace:'nowrap'}}>{fmtFC(rev)}</td>
+                      <td style={{padding:'6px 4px',color:'var(--red)',whiteSpace:'nowrap'}}>{fmtFC(cost)}</td>
+                      <td style={{padding:'6px 4px',fontWeight:700,whiteSpace:'nowrap',color:gp>=0?'var(--green)':'var(--red)'}}>{fmtFC(gp)}</td>
+                      <td style={{padding:'6px 4px',whiteSpace:'nowrap',color:gm>=30?'var(--green)':gm>=0?'var(--gray-600)':'var(--red)'}}>{gm}%</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Cash flow */}
+      <div className="card">
+        <h3 style={{fontSize:14,fontWeight:700,color:'var(--gray-600)',marginBottom:12}}>תזרים — {fmtMoFC(selMonth)}</h3>
+        <div style={{display:'flex',flexDirection:'column',gap:0}}>
+          {[
+            {icon:'✅',label:`מקדמות שהתקבלו בחודש זה (${advWithDate.length} הזמנות)`,val:fmtFC(advTotal),color:'var(--primary)',show:true},
+            {icon:'⚠️',label:`יתרות ששולמו — תאריך לא ידוע (${balPaid.length} הזמנות)`,val:fmtFC(balTotal),color:'var(--gray-500)',show:true},
+            {icon:'❓',label:`מקדמות ללא תאריך אימות (${advNoDate.length} הזמנות)`,val:'תאריך חסר',color:'var(--gray-400)',show:advNoDate.length>0},
+          ].filter(r=>r.show).map((r,i,arr)=>(
+            <div key={i} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'10px 0',borderBottom:i<arr.length-1?'1px solid var(--gray-100)':'none'}}>
+              <span style={{fontSize:13,color:r.color}}>{r.icon} {r.label}</span>
+              <span style={{fontSize:14,fontWeight:700,color:r.color,whiteSpace:'nowrap',paddingRight:8}}>{r.val}</span>
+            </div>
+          ))}
+          <div style={{fontSize:11,color:'var(--gray-400)',marginTop:8}}>
+            * יתרות ומקדמות ללא תאריך אימות לא משויכות לחודש זה — לא נכללות בחישוב תזרים מדויק.
+          </div>
+        </div>
+      </div>
+
+      </>)}
+    </div>
+  );
+}
+
 // ── WorkspaceView ──
 function WorkspaceView({tasks, onAddTask, onToggleTask, onDeleteTask, weeklySummaries, onAddWeekly, onDeleteWeekly}) {
   const [newTask,       setNewTask]       = useState('');
@@ -4787,6 +5051,7 @@ function App() {
     {id:'docs',      label:'📄  מסמכים'},
     {id:'workspace', label:'📌  משימות ופגישות'},
     {id:'inbar',     label:'💜  שכר ענבר'},
+    {id:'control',   label:'📊  שליטה פיננסית'},
   ];
 
   return (
@@ -4827,6 +5092,7 @@ function App() {
         {tab==='finance'   && <TransactionsView transactions={transactions} onAdd={handleAddTransaction} onDelete={handleDeleteTransaction} onUpdate={handleUpdateTransaction} fixedExpenses={fixedExpenses} onAddFixedExpense={handleAddFixedExpense} onDeleteFixedExpense={handleDeleteFixedExpense}/>}
         {tab==='docs'      && <DocsView orders={orders} onEdit={handleEdit}/>}
         {tab==='inbar'     && <InbarView orders={orders} onQuickUpdate={handleQuickUpdate}/>}
+        {tab==='control'   && <FinancialControlView orders={orders} monthlyExpenses={monthlyExpenses} monthlySettings={monthlySettings} fixedExpenses={fixedExpenses} onAddMonthlyExpense={handleAddMonthlyExpense} onDeleteMonthlyExpense={handleDeleteMonthlyExpense}/>}
         {tab==='workspace' && <WorkspaceView tasks={tasks} onAddTask={handleAddTask} onToggleTask={handleToggleTask} onDeleteTask={handleDeleteTask} weeklySummaries={weeklySummaries} onAddWeekly={handleAddWeekly} onDeleteWeekly={handleDeleteWeekly}/>}
       </main>
 
