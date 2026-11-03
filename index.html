@@ -3029,7 +3029,7 @@ function DocsView({orders, onEdit}) {
   );
 }
 
-const EMPTY = {customerName:'',phone:'',eventDate:'',eventType:'',eventLocation:'',bagCount:300,packagePrice:'',extras:'',status:'graphics',notes:'',advancePaid:false,balancePaid:false,advanceAmount:'',cocktailTypes:[],closedBy:'',deliveryType:'',bags:[],backImage:'',confirmDoc:'',confirmDocName:''};
+const EMPTY = {customerName:'',phone:'',eventDate:'',eventType:'',eventLocation:'',bagCount:300,packagePrice:'',extras:'',status:'graphics',notes:'',advancePaid:false,balancePaid:false,advanceAmount:'',cocktailTypes:[],closedBy:'',deliveryType:'',bags:[],backImage:'',confirmDoc:'',confirmDocName:'',advancePaidAt:'',commissionPaid:false,commissionPaidAt:''};
 function OrderForm({order, onSave, onClose}) {
   const [f, setF] = useState(()=> order ? {
     customerName:order.customerName||'',
@@ -3671,7 +3671,7 @@ function PinGate({onUnlock}) {
 }
 
 // ── InbarView ──
-function InbarView({orders}) {
+function InbarView({orders, onQuickUpdate}) {
   const BASE = 1000;
   const fmt = n => '₪' + Math.round(Number(n)).toLocaleString('he-IL');
 
@@ -3691,10 +3691,11 @@ function InbarView({orders}) {
 
   const inbarOrders = useMemo(()=>orders.filter(o=>o.closedBy==='ענבר'),[orders]);
 
+  // byMonth: commissionMonthOverride (manual override) > advancePaidAt > createdAt > eventDate
   const byMonth = useMemo(()=>{
     const map={};
     inbarOrders.forEach(o=>{
-      const mo=(o.createdAt||o.eventDate||'').slice(0,7);
+      const mo=(o.commissionMonthOverride||o.advancePaidAt||o.createdAt||o.eventDate||'').slice(0,7);
       if(!mo) return;
       if(!map[mo]) map[mo]=[];
       map[mo].push(o);
@@ -3704,8 +3705,8 @@ function InbarView({orders}) {
 
   const months = Object.keys(byMonth).sort().reverse();
   const [selMonth, setSelMonth] = useState(()=>months[0]||new Date().toISOString().slice(0,7));
+  const [pendingOpen, setPendingOpen] = useState(false);
 
-  // Keep selMonth valid when months list changes
   React.useEffect(()=>{ if(months.length&&!byMonth[selMonth]) setSelMonth(months[0]); },[months]);
 
   const monthOrders = byMonth[selMonth]||[];
@@ -3718,6 +3719,41 @@ function InbarView({orders}) {
   const bonus       = getBonus(count);
   const total       = BASE+commission+bonus;
   const nextTier    = getNextTier(count);
+
+  // Classify closings by commission payment status
+  // "Unknown" = commissionPaid is undefined (historical, never explicitly set by user)
+  // "Known paid" = commissionPaid === true (user explicitly marked)
+  // "Known unpaid" = commissionPaid === false (user explicitly marked, or new order)
+  const unknownClosings  = closings.filter(o=>o.commissionPaid===undefined);
+  const knownPaidClosings = closings.filter(o=>o.commissionPaid===true);
+  const knownUnpaidClosings = closings.filter(o=>o.commissionPaid===false);
+
+  // For known-paid: use stored commissionPaidAmount (captures rate at time of payment)
+  // Fall back to current rate only if no stored amount
+  const commissionPaidAmount = knownPaidClosings.reduce((s,o)=>{
+    const rev=(Number(o.packagePrice)||0)+(Number(o.extras)||0);
+    // Use stored amount when explicitly set (including 0); fall back only when field is absent
+    return s+(o.commissionPaidAmount!=null ? Number(o.commissionPaidAmount) : rev*rate);
+  },0);
+
+  // Balance = only orders with known status (paid + unpaid), not unknown
+  const knownRevenue = [...knownPaidClosings,...knownUnpaidClosings].reduce((s,o)=>s+(Number(o.packagePrice)||0)+(Number(o.extras)||0),0);
+  const knownEarned  = knownRevenue*rate;
+  const commissionBalance = knownEarned - commissionPaidAmount;
+
+  // Commission amount whose status is unknown (historical, no explicit record)
+  const unknownRevenue = unknownClosings.reduce((s,o)=>s+(Number(o.packagePrice)||0)+(Number(o.extras)||0),0);
+  const unknownCommission = unknownRevenue*rate;
+
+  const allPending = useMemo(()=>inbarOrders.filter(o=>!o.advancePaid).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')),[inbarOrders]);
+
+  // amount = the commission amount at the moment of marking (saves current-rate snapshot)
+  const markCommission = (o, paid, amount) => {
+    if (!onQuickUpdate) return;
+    onQuickUpdate(o.id, paid
+      ? {commissionPaid:true, commissionPaidAt:new Date().toISOString().slice(0,10), commissionPaidAmount:amount}
+      : {commissionPaid:false, commissionPaidAt:'', commissionPaidAmount:0});
+  };
 
   return (
     <div style={{display:'flex',flexDirection:'column',gap:20}}>
@@ -3753,7 +3789,7 @@ function InbarView({orders}) {
       {/* Stats row */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:12}}>
         <div className="stat-card"><div className="stat-val">{count}</div><div className="stat-lbl">סגירות (מקדמה שולמה)</div></div>
-        <div className="stat-card"><div className="stat-val">{pending.length}</div><div className="stat-lbl">ממתינות למקדמה</div></div>
+        <div className="stat-card"><div className="stat-val">{pending.length}</div><div className="stat-lbl">ממתינות למקדמה (חודש זה)</div></div>
         <div className="stat-card"><div className="stat-val">{fmt(revenue)}</div><div className="stat-lbl">מחזור מכירות</div></div>
         <div className="stat-card" style={{background:'#ede9fe'}}>
           <div className="stat-val" style={{color:'var(--primary)'}}>{rate*100}%</div>
@@ -3798,7 +3834,7 @@ function InbarView({orders}) {
         {[
           ['שכר בסיס',`${fmt(BASE)}`,'#6366f1'],
           [`עמלה ${rate*100}% על ${fmt(revenue)}`,`${fmt(commission)}`,'#7c3aed'],
-          [bonus>0?`בונוס (${count} סגירות)`:'בונוס',`${fmt(bonus)}`, bonus>0?'#d97706':'var(--gray-300)'],
+          [bonus>0?`בונוס (${count} סגירות)`:'בונוס',`${fmt(bonus)}`,bonus>0?'#d97706':'var(--gray-300)'],
         ].map(([lbl,val,color])=>(
           <div key={lbl} style={{display:'flex',justifyContent:'space-between',fontSize:14,padding:'8px 0',borderBottom:'1px solid var(--gray-100)'}}>
             <span style={{color:'var(--gray-600)'}}>{lbl}</span>
@@ -3809,9 +3845,35 @@ function InbarView({orders}) {
           <span>סה״כ לתשלום</span>
           <span style={{color:'#059669'}}>{fmt(total)}</span>
         </div>
+
+        {/* Commission payment tracking */}
+        {commission>0&&(
+          <div style={{marginTop:12,paddingTop:12,borderTop:'2px dashed var(--gray-100)'}}>
+            <div style={{fontSize:13,fontWeight:700,color:'var(--gray-600)',marginBottom:6}}>מעקב תשלום עמלה</div>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'4px 0'}}>
+              <span style={{color:'var(--gray-500)'}}>עמלה שנצברה</span>
+              <span style={{fontWeight:600,color:'var(--primary)'}}>{fmt(commission)}</span>
+            </div>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'4px 0'}}>
+              <span style={{color:'var(--gray-500)'}}>שולמה (ידוע)</span>
+              <span style={{fontWeight:600,color:'#059669'}}>{fmt(commissionPaidAmount)}</span>
+            </div>
+            <div style={{display:'flex',justifyContent:'space-between',fontSize:13,padding:'8px 0 4px',borderTop:'1px solid var(--gray-100)',marginTop:4}}>
+              <span style={{color:'var(--gray-700)',fontWeight:700}}>יתרה ידועה לתשלום</span>
+              <span style={{fontWeight:800,color:commissionBalance>0?'#dc2626':'#059669'}}>{fmt(commissionBalance)}</span>
+            </div>
+            {unknownCommission>0&&(
+              <div style={{marginTop:6,padding:'6px 10px',background:'#fffbeb',borderRadius:8,fontSize:12,color:'#92400e',display:'flex',justifyContent:'space-between'}}>
+                <span>❓ סטטוס לא ידוע ({unknownClosings.length} הזמנות היסטוריות)</span>
+                <span style={{fontWeight:700}}>{fmt(unknownCommission)}</span>
+              </div>
+            )}
+          </div>
+        )}
+
       </div>
 
-      {/* Orders table */}
+      {/* Monthly orders table */}
       <div className="card">
         <div className="card-hdr">
           <span className="card-title">📋 הזמנות של ענבר — {fmtMo(selMonth)}</span>
@@ -3821,14 +3883,19 @@ function InbarView({orders}) {
           ? <div className="empty"><div className="empty-icon">📭</div><p className="empty-txt">אין הזמנות בחודש זה</p></div>
           : <div className="tbl-wrap">
               <table>
-                <thead><tr><th>לקוח</th><th>תאריך אירוע</th><th>מחיר כולל</th><th>מקדמה</th><th>סטטוס</th><th>עמלה</th></tr></thead>
+                <thead><tr><th>לקוח</th><th>תאריך אירוע</th><th>מחיר כולל</th><th>מקדמה</th><th>סטטוס</th><th>עמלה</th><th>עמלה שולמה?</th></tr></thead>
                 <tbody>
                   {monthOrders.map(o=>{
                     const rev=(Number(o.packagePrice)||0)+(Number(o.extras)||0);
-                    const comm=o.advancePaid?rev*rate:0;
+                    const currentComm=o.advancePaid?rev*rate:0;
+                    const storedPaid=o.commissionPaidAmount!=null ? Number(o.commissionPaidAmount) : null;
+                    const hasMismatch=o.commissionPaid&&storedPaid!=null&&Math.round(storedPaid)!==Math.round(currentComm);
                     return (
                       <tr key={o.id} style={{background:o.advancePaid?'#f0fdf4':'#fff'}}>
-                        <td className="td-b">{o.customerName}</td>
+                        <td className="td-b">
+                          {o.customerName}
+                          {o.commissionMonthOverride&&<span style={{fontSize:10,background:'#e0e7ff',color:'#3730a3',padding:'1px 5px',borderRadius:4,marginRight:4}}>עקוף</span>}
+                        </td>
                         <td>{fmtDate(o.eventDate)}</td>
                         <td style={{fontWeight:600}}>{fmt(rev)}</td>
                         <td>{fmt(Number(o.advanceAmount)||0)}</td>
@@ -3836,7 +3903,34 @@ function InbarView({orders}) {
                           ? <span style={{color:'#059669',fontWeight:700,fontSize:13}}>✅ שולמה מקדמה</span>
                           : <span style={{color:'#d97706',fontWeight:600,fontSize:13}}>⏳ ממתין למקדמה</span>}
                         </td>
-                        <td style={{fontWeight:700,color:o.advancePaid?'var(--primary)':'var(--gray-300)'}}>{o.advancePaid?fmt(comm):'—'}</td>
+                        <td style={{fontWeight:700,color:o.advancePaid?'var(--primary)':'var(--gray-300)'}}>
+                          {o.advancePaid?fmt(currentComm):'—'}
+                          {hasMismatch&&<div style={{fontSize:10,color:'#d97706'}}>⚠ שולם: {fmt(storedPaid??0)}</div>}
+                        </td>
+                        <td>
+                          {!o.advancePaid?'—'
+                          :o.commissionPaid===undefined?(
+                            <div style={{display:'flex',flexDirection:'column',gap:3}}>
+                              <span style={{fontSize:11,background:'#fffbeb',color:'#92400e',padding:'2px 7px',borderRadius:6,fontWeight:600}}>❓ לא ידוע</span>
+                              <div style={{display:'flex',gap:3}}>
+                                <button type="button" onClick={()=>markCommission(o,true,currentComm)}
+                                  style={{fontSize:10,padding:'2px 6px',background:'#dcfce7',color:'#15803d',border:'none',borderRadius:4,cursor:'pointer'}}>✓ שולמה</button>
+                                <button type="button" onClick={()=>markCommission(o,false,0)}
+                                  style={{fontSize:10,padding:'2px 6px',background:'#fee2e2',color:'#dc2626',border:'none',borderRadius:4,cursor:'pointer'}}>✗ לא שולמה</button>
+                              </div>
+                            </div>
+                          ):o.commissionPaid?(
+                            <button type="button" onClick={()=>markCommission(o,false,0)}
+                              style={{background:'#dcfce7',color:'#15803d',border:'none',borderRadius:6,padding:'3px 10px',fontSize:12,fontWeight:700,cursor:'pointer'}}>
+                              ✅ {o.commissionPaidAt||''}
+                            </button>
+                          ):(
+                            <button type="button" onClick={()=>markCommission(o,true,currentComm)}
+                              style={{background:'#f3f4f6',color:'var(--gray-500)',border:'1px solid var(--gray-200)',borderRadius:6,padding:'3px 10px',fontSize:12,cursor:'pointer'}}>
+                              סמן כשולמה
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -3845,6 +3939,48 @@ function InbarView({orders}) {
             </div>
         }
       </div>
+
+      {/* All-time pending orders (no advance paid) */}
+      <div className="card">
+        <div className="card-hdr" style={{cursor:'pointer'}} onClick={()=>setPendingOpen(p=>!p)}>
+          <span className="card-title">⏳ ממתינות למקדמה — כל הזמנות פתוחות</span>
+          <span style={{fontSize:12,color:'var(--gray-400)',display:'flex',alignItems:'center',gap:8}}>
+            <span style={{background:'#fef3c7',color:'#d97706',padding:'2px 8px',borderRadius:99,fontWeight:700}}>{allPending.length}</span>
+            {pendingOpen?'▲':'▼'}
+          </span>
+        </div>
+        {pendingOpen&&(
+          allPending.length===0
+            ?<div className="empty"><div className="empty-icon">🎉</div><p className="empty-txt">אין הזמנות ממתינות למקדמה</p></div>
+            :<>
+              <div style={{padding:'8px 16px',background:'#fffbeb',fontSize:12,color:'#92400e',borderBottom:'1px solid var(--gray-100)'}}>
+                ⚠️ עמלה צפויה מחושבת על פי 8% (שיעור בסיס). השיעור הסופי ייקבע בחודש שבו תתקבל המקדמה.
+              </div>
+              <div className="tbl-wrap">
+                <table>
+                  <thead><tr><th>לקוח</th><th>תאריך סגירה</th><th>תאריך אירוע</th><th>מחיר כולל</th><th>מקדמה מבוקשת</th><th>עמלה צפויה (8%)</th><th>סטטוס</th></tr></thead>
+                  <tbody>
+                    {allPending.map(o=>{
+                      const rev=(Number(o.packagePrice)||0)+(Number(o.extras)||0);
+                      return (
+                        <tr key={o.id}>
+                          <td className="td-b">{o.customerName}</td>
+                          <td style={{fontSize:12,color:'var(--gray-500)'}}>{o.createdAt?o.createdAt.slice(0,10):''}</td>
+                          <td>{fmtDate(o.eventDate)}</td>
+                          <td style={{fontWeight:600}}>{fmt(rev)}</td>
+                          <td>{fmt(Number(o.advanceAmount)||0)}</td>
+                          <td style={{fontWeight:700,color:'#7c3aed'}}>{fmt(rev*0.08)}</td>
+                          <td><span style={{fontSize:12,background:'#fef3c7',color:'#d97706',padding:'2px 8px',borderRadius:99,fontWeight:600}}>{o.status||''}</span></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+        )}
+      </div>
+
     </div>
   );
 }
@@ -4353,7 +4489,12 @@ function App() {
     if (editing) {
       // spread existing order first so delivery/bag fields aren't wiped, then apply form data on top
       const {id: _id, ...existing} = editing;
-      ordersRef.child(editing.id).set({...existing, ...data, createdAt: editing.createdAt || new Date().toISOString()});
+      // Set advancePaidAt the first time advancePaid becomes true; never overwrite
+      const currentOrder = orders.find(o => o.id === editing.id) || editing;
+      const advancePaidAt = (data.advancePaid && !currentOrder.advancePaidAt)
+        ? new Date().toISOString().slice(0, 10)
+        : currentOrder.advancePaidAt;
+      ordersRef.child(editing.id).set({...existing, ...data, ...(advancePaidAt ? {advancePaidAt} : {}), createdAt: editing.createdAt || new Date().toISOString()});
     } else {
       ordersRef.push({...data, createdAt: new Date().toISOString()});
     }
@@ -4367,11 +4508,20 @@ function App() {
 
   const handleQuickUpdate = (id, fieldOrData, value) => {
     if (!db) return;
-    const update = typeof fieldOrData === 'object' ? fieldOrData : {[fieldOrData]: value};
+    const field = typeof fieldOrData === 'string' ? fieldOrData : null;
+    const update = typeof fieldOrData === 'object' ? {...fieldOrData} : {[fieldOrData]: value};
+
+    // Set advancePaidAt the first time advancePaid becomes true
+    if (field === 'advancePaid' && value === true) {
+      const order = orders.find(o => o.id === id);
+      if (order && !order.advancePaidAt) {
+        update.advancePaidAt = new Date().toISOString().slice(0, 10);
+      }
+    }
+
     db.ref('orders').child(id).update(update);
 
     // Auto-add / remove income transaction when advance or balance payment is toggled
-    const field = typeof fieldOrData === 'string' ? fieldOrData : null;
     if (field === 'advancePaid' || field === 'balancePaid') {
       const label = field === 'advancePaid' ? 'מקדמה' : 'יתרה';
       if (value === true) {
@@ -4676,7 +4826,7 @@ function App() {
         {tab==='delivery'  && <DeliveryView orders={orders} onQuickUpdate={handleQuickUpdate}/>}
         {tab==='finance'   && <TransactionsView transactions={transactions} onAdd={handleAddTransaction} onDelete={handleDeleteTransaction} onUpdate={handleUpdateTransaction} fixedExpenses={fixedExpenses} onAddFixedExpense={handleAddFixedExpense} onDeleteFixedExpense={handleDeleteFixedExpense}/>}
         {tab==='docs'      && <DocsView orders={orders} onEdit={handleEdit}/>}
-        {tab==='inbar'     && <InbarView orders={orders}/>}
+        {tab==='inbar'     && <InbarView orders={orders} onQuickUpdate={handleQuickUpdate}/>}
         {tab==='workspace' && <WorkspaceView tasks={tasks} onAddTask={handleAddTask} onToggleTask={handleToggleTask} onDeleteTask={handleDeleteTask} weeklySummaries={weeklySummaries} onAddWeekly={handleAddWeekly} onDeleteWeekly={handleDeleteWeekly}/>}
       </main>
 
