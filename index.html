@@ -3595,10 +3595,14 @@ function InbarView({orders, onQuickUpdate}) {
 
   const inbarOrders = useMemo(()=>orders.filter(o=>o.closedBy==='ענבר'),[orders]);
 
-  // byMonth: commissionMonthOverride (manual override) > advancePaidAt > createdAt > eventDate
+  // byMonth: only orders with advancePaid=true (never count unpaid).
+  // Priority: commissionMonthOverride > advancePaidAt > createdAt > eventDate
+  // createdAt/eventDate fallback is kept for historical orders that predate advancePaidAt tracking.
+  // New orders will have advancePaidAt set automatically and won't reach the fallback.
   const byMonth = useMemo(()=>{
     const map={};
     inbarOrders.forEach(o=>{
+      if (!o.advancePaid) return;
       const mo=(o.commissionMonthOverride||o.advancePaidAt||o.createdAt||o.eventDate||'').slice(0,7);
       if(!mo) return;
       if(!map[mo]) map[mo]=[];
@@ -3614,8 +3618,7 @@ function InbarView({orders, onQuickUpdate}) {
   React.useEffect(()=>{ if(months.length&&!byMonth[selMonth]) setSelMonth(months[0]); },[months]);
 
   const monthOrders = byMonth[selMonth]||[];
-  const closings    = monthOrders.filter(o=>o.advancePaid);
-  const pending     = monthOrders.filter(o=>!o.advancePaid);
+  const closings    = monthOrders; // byMonth only contains advancePaid:true orders
   const count       = closings.length;
   const revenue     = closings.reduce((s,o)=>s+(Number(o.packagePrice)||0)+(Number(o.extras)||0),0);
   const rate        = count>=10?0.10:0.08;
@@ -3650,6 +3653,7 @@ function InbarView({orders, onQuickUpdate}) {
   const unknownCommission = unknownRevenue*rate;
 
   const allPending = useMemo(()=>inbarOrders.filter(o=>!o.advancePaid).sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')),[inbarOrders]);
+
 
   // amount = the commission amount at the moment of marking (saves current-rate snapshot)
   const markCommission = (o, paid, amount) => {
@@ -3693,7 +3697,6 @@ function InbarView({orders, onQuickUpdate}) {
       {/* Stats row */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:12}}>
         <div className="stat-card"><div className="stat-val">{count}</div><div className="stat-lbl">סגירות (מקדמה שולמה)</div></div>
-        <div className="stat-card"><div className="stat-val">{pending.length}</div><div className="stat-lbl">ממתינות למקדמה (חודש זה)</div></div>
         <div className="stat-card"><div className="stat-val">{fmt(revenue)}</div><div className="stat-lbl">מחזור מכירות</div></div>
         <div className="stat-card" style={{background:'#ede9fe'}}>
           <div className="stat-val" style={{color:'var(--primary)'}}>{rate*100}%</div>
@@ -4657,14 +4660,20 @@ function App() {
     if (editing) {
       // spread existing order first so delivery/bag fields aren't wiped, then apply form data on top
       const {id: _id, ...existing} = editing;
-      // Set advancePaidAt the first time advancePaid becomes true; never overwrite
+      // advancePaidAt: clear when unpaid; set new date when first becoming paid; preserve when already paid
       const currentOrder = orders.find(o => o.id === editing.id) || editing;
-      const advancePaidAt = (data.advancePaid && !currentOrder.advancePaidAt)
-        ? new Date().toISOString().slice(0, 10)
-        : currentOrder.advancePaidAt;
-      ordersRef.child(editing.id).set({...existing, ...data, ...(advancePaidAt ? {advancePaidAt} : {}), createdAt: editing.createdAt || new Date().toISOString()});
+      let advancePaidAt;
+      if (!data.advancePaid) {
+        advancePaidAt = '';
+      } else if (currentOrder.advancePaid && currentOrder.advancePaidAt) {
+        advancePaidAt = currentOrder.advancePaidAt;
+      } else {
+        advancePaidAt = new Date().toISOString().slice(0, 10);
+      }
+      ordersRef.child(editing.id).set({...existing, ...data, advancePaidAt, createdAt: editing.createdAt || new Date().toISOString()});
     } else {
-      ordersRef.push({...data, createdAt: new Date().toISOString()});
+      const newAdvancePaidAt = data.advancePaid ? new Date().toISOString().slice(0, 10) : '';
+      ordersRef.push({...data, advancePaidAt: newAdvancePaidAt, createdAt: new Date().toISOString()});
     }
     setShowForm(false); setEditing(null);
   };
@@ -4679,11 +4688,12 @@ function App() {
     const field = typeof fieldOrData === 'string' ? fieldOrData : null;
     const update = typeof fieldOrData === 'object' ? {...fieldOrData} : {[fieldOrData]: value};
 
-    // Set advancePaidAt the first time advancePaid becomes true
-    if (field === 'advancePaid' && value === true) {
-      const order = orders.find(o => o.id === id);
-      if (order && !order.advancePaidAt) {
+    // advancePaidAt: set fresh on mark-paid, clear on unmark
+    if (field === 'advancePaid') {
+      if (value === true) {
         update.advancePaidAt = new Date().toISOString().slice(0, 10);
+      } else {
+        update.advancePaidAt = '';
       }
     }
 
