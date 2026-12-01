@@ -2235,6 +2235,8 @@ function OrdersTable({orders, allOrders, filters, onFilter, onEdit, onDelete, on
   const hasF = filters.month||filters.status||filters.closedBy||filters.dateFrom||filters.dateTo;
   const fmtMo = (ym)=>{const[y,m]=ym.split('-');return`${MONTH_NAMES[parseInt(m)-1]} ${y}`;};
 
+  const [editingClosedAt, setEditingClosedAt] = useState(null);
+
   const PayBtn = ({orderId, field, value}) => (
     <button className={`pay-btn ${value ? 'pay-yes' : 'pay-no'}`}
       onClick={e=>{ e.stopPropagation(); onQuickUpdate(orderId, field, !value); }} title="לחץ לשינוי">
@@ -2351,7 +2353,7 @@ function OrdersTable({orders, allOrders, filters, onFilter, onEdit, onDelete, on
                           const d=e.target.value;
                           if(d){
                             const t=(o.closedAt||'').slice(10)||'T00:00:00.000Z';
-                            handleQuickUpdate(o.id,{closedAt:d+t});
+                            onQuickUpdate(o.id,{closedAt:d+t});
                           }
                           setEditingClosedAt(null);
                         }}
@@ -4549,7 +4551,6 @@ function App() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null);
   const [filters, setFilters] = useState({month:'',status:'',closedBy:'',dateFrom:'',dateTo:''});
-  const [editingClosedAt, setEditingClosedAt] = useState(null);
 
   useEffect(() => {
     if (!db) return;
