@@ -2286,10 +2286,10 @@ function OrdersTable({orders, allOrders, filters, onFilter, onEdit, onDelete, on
           <div className="empty"><div className="empty-icon">🔍</div><p className="empty-txt">{hasF?'אין הזמנות התואמות את הסינון':'אין הזמנות עדיין'}</p>{!hasF&&<button className="btn btn-violet" onClick={onAdd}>הוסף הזמנה ראשונה</button>}</div>
         ) : (
           <div className="tbl-wrap"><table>
-            <thead><tr><th>לקוח</th><th>טלפון</th><th>תאריך</th><th>מיקום</th><th>אספקה</th><th>סוג</th><th>שק׳</th><th>מחיר</th><th>קוקטיילים</th><th>מקדמה</th><th>יתרה</th><th>📄</th><th>סגר</th><th>סטטוס</th><th>הערות</th><th></th></tr></thead>
+            <thead><tr><th>לקוח</th><th>טלפון</th><th>תאריך</th><th>מיקום</th><th>אספקה</th><th>סוג</th><th>שק׳</th><th>מחיר</th><th>קוקטיילים</th><th>מקדמה</th><th>יתרה</th><th>📄</th><th>סגר</th><th>סגירה</th><th>סטטוס</th><th>הערות</th><th></th></tr></thead>
             <tbody>{(()=>{
               let lastMonth='';
-              const COL_COUNT=16;
+              const COL_COUNT=17;
               return orders.flatMap(o=>{
               const ctypes=Array.isArray(o.cocktailTypes)?o.cocktailTypes:[];
               const total=(Number(o.packagePrice)||0)+(Number(o.extras)||0);
@@ -2341,6 +2341,7 @@ function OrdersTable({orders, allOrders, filters, onFilter, onEdit, onDelete, on
                     : <span style={{color:'var(--gray-200)',fontSize:16}}>—</span>}
                 </td>
                 <td><TeamTag who={o.closedBy}/></td>
+                <td style={{fontSize:11.5,color:'var(--gray-500)',whiteSpace:'nowrap'}}>{o.closedAt||'—'}</td>
                 <td><Badge status={o.status}/></td>
                 <td className="td-note" title={o.notes||''}>{o.notes||'—'}</td>
                 <td><div className="actions">
@@ -3004,7 +3005,7 @@ function DocsView({orders, onEdit}) {
   );
 }
 
-const EMPTY = {customerName:'',phone:'',eventDate:'',eventType:'',eventLocation:'',bagCount:300,packagePrice:'',extras:'',status:'graphics',notes:'',advancePaid:false,balancePaid:false,advanceAmount:'',cocktailTypes:[],closedBy:'',deliveryType:'',bags:[],backImage:'',confirmDoc:'',confirmDocName:'',advancePaidAt:'',commissionPaid:false,commissionPaidAt:''};
+const EMPTY = {customerName:'',phone:'',eventDate:'',eventType:'',eventLocation:'',bagCount:300,packagePrice:'',extras:'',status:'graphics',notes:'',advancePaid:false,balancePaid:false,advanceAmount:'',cocktailTypes:[],closedBy:'',deliveryType:'',bags:[],backImage:'',confirmDoc:'',confirmDocName:'',advancePaidAt:'',commissionPaid:false,commissionPaidAt:'',closedAt:''};
 function OrderForm({order, onSave, onClose}) {
   const [f, setF] = useState(()=> order ? {
     customerName:order.customerName||'',
@@ -3022,12 +3023,13 @@ function OrderForm({order, onSave, onClose}) {
     advanceAmount:order.advanceAmount||'',
     cocktailTypes: Array.isArray(order.cocktailTypes) ? order.cocktailTypes.map(normalizeCocktail) : [],
     closedBy: order.closedBy||'',
+    closedAt: (order.closedAt||'').slice(0, 10),
     deliveryType: order.deliveryType||'',
     bags: order.bags ? (Array.isArray(order.bags) ? order.bags : Object.values(order.bags)).map(b=>({...b, cocktailB: normalizeCocktail(b.cocktailB)})) : [],
     backImage: order.backImage||'',
     confirmDoc: order.confirmDoc||'',
     confirmDocName: order.confirmDocName||'',
-  } : {...EMPTY});
+  } : {...EMPTY, closedAt: new Date().toISOString().slice(0, 10)});
 
   const set = (k,v) => setF(p=>({...p,[k]:v}));
   const rev = (Number(f.packagePrice)||0) + (Number(f.extras)||0);
@@ -3081,6 +3083,7 @@ function OrderForm({order, onSave, onClose}) {
       advancePaid:!!f.advancePaid, balancePaid:!!f.balancePaid,
       advanceAmount:Number(f.advanceAmount)||0,
       cocktailTypes:(f.cocktailTypes||[]).map(normalizeCocktail), closedBy:f.closedBy||'',
+      closedAt:f.closedAt||'',
       deliveryType:f.deliveryType||'', bags:(f.bags||[]).map(b=>({...b,cocktailB:normalizeCocktail(b.cocktailB)})), backImage:f.backImage||'',
       confirmDoc:f.confirmDoc||'', confirmDocName:f.confirmDocName||'',
     });
@@ -3126,6 +3129,7 @@ function OrderForm({order, onSave, onClose}) {
                   {TEAM_CLOSER.map(t=><option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
+              <div className="fgroup"><label className="flbl">תאריך סגירה</label><input className="finp" type="date" value={f.closedAt} onChange={e=>set('closedAt',e.target.value)}/></div>
               <div className="fg-sec">תשלומים</div>
               <div className="fgroup">
                 <label className="flbl">סכום מקדמה (₪)</label>
@@ -3596,14 +3600,12 @@ function InbarView({orders, onQuickUpdate}) {
   const inbarOrders = useMemo(()=>orders.filter(o=>o.closedBy==='ענבר'),[orders]);
 
   // byMonth: only orders with advancePaid=true (never count unpaid).
-  // Priority: commissionMonthOverride > advancePaidAt > createdAt > eventDate
-  // createdAt/eventDate fallback is kept for historical orders that predate advancePaidAt tracking.
-  // New orders will have advancePaidAt set automatically and won't reach the fallback.
+  // Uses closedAt only. All historical orders must have closedAt before this code is deployed.
   const byMonth = useMemo(()=>{
     const map={};
     inbarOrders.forEach(o=>{
       if (!o.advancePaid) return;
-      const mo=(o.commissionMonthOverride||o.advancePaidAt||o.createdAt||o.eventDate||'').slice(0,7);
+      const mo=(o.closedAt||'').slice(0,7);
       if(!mo) return;
       if(!map[mo]) map[mo]=[];
       map[mo].push(o);
@@ -3872,7 +3874,7 @@ function InbarView({orders, onQuickUpdate}) {
                       return (
                         <tr key={o.id}>
                           <td className="td-b">{o.customerName}</td>
-                          <td style={{fontSize:12,color:'var(--gray-500)'}}>{o.createdAt?o.createdAt.slice(0,10):''}</td>
+                          <td style={{fontSize:12,color:'var(--gray-500)'}}>{o.closedAt||''}</td>
                           <td>{fmtDate(o.eventDate)}</td>
                           <td style={{fontWeight:600}}>{fmt(rev)}</td>
                           <td>{fmt(Number(o.advanceAmount)||0)}</td>
@@ -4670,10 +4672,30 @@ function App() {
       } else {
         advancePaidAt = new Date().toISOString().slice(0, 10);
       }
-      ordersRef.child(editing.id).set({...existing, ...data, advancePaidAt, createdAt: editing.createdAt || new Date().toISOString()});
+      // closedAt: form holds date string (YYYY-MM-DD); reconstruct full ISO timestamp
+      // If date unchanged → preserve existing full timestamp (keeps original time)
+      // If date changed → graft new date onto existing time portion
+      const formDate = data.closedAt || '';
+      const existingFull = existing.closedAt || '';
+      const existingDate = existingFull.slice(0, 10);
+      let closedAt;
+      if (!formDate) {
+        closedAt = existingFull;
+      } else if (formDate === existingDate) {
+        closedAt = existingFull; // date unchanged — keep full timestamp with time
+      } else {
+        closedAt = formDate + (existingFull.slice(10) || 'T00:00:00.000Z');
+      }
+      ordersRef.child(editing.id).set({...existing, ...data, advancePaidAt, closedAt, createdAt: editing.createdAt || new Date().toISOString()});
     } else {
       const newAdvancePaidAt = data.advancePaid ? new Date().toISOString().slice(0, 10) : '';
-      ordersRef.push({...data, advancePaidAt: newAdvancePaidAt, createdAt: new Date().toISOString()});
+      // closedAt: full ISO timestamp — if user kept today's date use current time, else midnight
+      const today = new Date().toISOString().slice(0, 10);
+      const chosenDate = data.closedAt || today;
+      const newClosedAt = chosenDate === today
+        ? new Date().toISOString()
+        : chosenDate + 'T00:00:00.000Z';
+      ordersRef.push({...data, advancePaidAt: newAdvancePaidAt, closedAt: newClosedAt, createdAt: new Date().toISOString()});
     }
     setShowForm(false); setEditing(null);
   };
