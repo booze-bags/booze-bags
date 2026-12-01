@@ -2341,7 +2341,26 @@ function OrdersTable({orders, allOrders, filters, onFilter, onEdit, onDelete, on
                     : <span style={{color:'var(--gray-200)',fontSize:16}}>—</span>}
                 </td>
                 <td><TeamTag who={o.closedBy}/></td>
-                <td style={{fontSize:11.5,color:'var(--gray-500)',whiteSpace:'nowrap'}}>{o.closedAt||'—'}</td>
+                <td style={{whiteSpace:'nowrap',cursor:'pointer'}} onClick={e=>{e.stopPropagation();setEditingClosedAt(o.id);}}>
+                  {editingClosedAt===o.id
+                    ? <input type="date" autoFocus
+                        defaultValue={(o.closedAt||'').slice(0,10)}
+                        style={{fontSize:11,width:110,padding:'1px 3px'}}
+                        onClick={e=>e.stopPropagation()}
+                        onChange={e=>{
+                          const d=e.target.value;
+                          if(d){
+                            const t=(o.closedAt||'').slice(10)||'T00:00:00.000Z';
+                            handleQuickUpdate(o.id,{closedAt:d+t});
+                          }
+                          setEditingClosedAt(null);
+                        }}
+                        onBlur={()=>setEditingClosedAt(null)}
+                        onKeyDown={e=>{if(e.key==='Escape')setEditingClosedAt(null);}}
+                      />
+                    : <span style={{fontSize:11.5,color:o.closedAt?'var(--gray-500)':'var(--gray-300)'}}>{o.closedAt?fmtDate(o.closedAt.slice(0,10)):'—'}</span>
+                  }
+                </td>
                 <td><Badge status={o.status}/></td>
                 <td className="td-note" title={o.notes||''}>{o.notes||'—'}</td>
                 <td><div className="actions">
@@ -3874,7 +3893,7 @@ function InbarView({orders, onQuickUpdate}) {
                       return (
                         <tr key={o.id}>
                           <td className="td-b">{o.customerName}</td>
-                          <td style={{fontSize:12,color:'var(--gray-500)'}}>{o.closedAt||''}</td>
+                          <td style={{fontSize:12,color:'var(--gray-500)'}}>{o.closedAt?fmtDate(o.closedAt.slice(0,10)):''}</td>
                           <td>{fmtDate(o.eventDate)}</td>
                           <td style={{fontWeight:600}}>{fmt(rev)}</td>
                           <td>{fmt(Number(o.advanceAmount)||0)}</td>
@@ -4530,6 +4549,7 @@ function App() {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null);
   const [filters, setFilters] = useState({month:'',status:'',closedBy:'',dateFrom:'',dateTo:''});
+  const [editingClosedAt, setEditingClosedAt] = useState(null);
 
   useEffect(() => {
     if (!db) return;
